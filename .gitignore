@@ -1,0 +1,6 @@
+StoplightDemo
+*.log
+.DS_Store
+.build/
+.swiftpm/
+TrafficJamDemo
