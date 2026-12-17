@@ -63,6 +63,18 @@ Status is shown in the window and printed to stdout whenever it changes.
 - **Full-screen bar**: the strip that drops down with the menu bar is suppressed by
   zeroing the titlebar alpha and the `NSToolbarFullScreenWindow`'s alpha (both are
   applied together; not yet determined which one is sufficient).
+- **Screen sharing / recording**: while the window is shared or recorded, AppKit marks
+  the buttons obscured (they draw nothing) and shows its recording button, a purple
+  pill with a menu, in a child window (`NSLocalWindowSharingWindow`) over the close
+  button. That window only shows while the titlebar alpha is 1, so the alpha is kept
+  at 1 during the session (AppKit's separate titlebar copy of the indicator is hidden;
+  the full-screen titlebar window stays hidden). Wherever the bar is, the pill is
+  pinned to the window's top-left corner, as in a standard titlebar.
+- **Record this window**: records the demo window with ScreenCaptureKit (frames are
+  discarded), which brings up the recording button; recording the window with ⌘⇧5
+  doesn't. Needs Screen Recording permission for the app that launched the demo.
+- **Launch options**: `swift run TrafficJamDemo -edge left` (or `right`, `bottom`)
+  starts with the bar on that edge; `-record YES` starts recording right away.
 - **Layout**: on a side bar the buttons form a row when the bar is wide enough and a
   column otherwise; vertical stacking can be disallowed, in which case the bar is
   widened to fit the row.

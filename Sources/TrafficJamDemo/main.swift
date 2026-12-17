@@ -136,6 +136,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let thicknessLabel = NSTextField(labelWithString: "")
     static let barMargin: CGFloat = 8
     let hideFSBar = NSButton(checkboxWithTitle: "Hide full-screen titlebar bar", target: nil, action: nil)
+    let recordToggle = NSButton(checkboxWithTitle: "Record this window", target: nil, action: nil)
+    var recordingText = "off"
+    /// A WindowRecorder (macOS 12.3+); untyped so the class still loads on 10.15.
+    var recorder: AnyObject?
 
     var mouseInside = false
     var lastWanted = Date.distantPast
@@ -163,6 +167,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         root.chrome.addSubview(lights) // the view adopts the buttons once it is in the window
         applyEdge(.top, resizeWindow: false)
         buildControls()
+        // Start with the bar on another edge: `TrafficJamDemo -edge left|right|bottom`.
+        let edgeNames: [String: ChromeEdge] = ["top": .top, "bottom": .bottom, "left": .left, "right": .right]
+        if let name = UserDefaults.standard.string(forKey: "edge"), let edge = edgeNames[name], edge != .top {
+            edgePopup.selectItem(at: edge.rawValue)
+            applyEdge(edge, resizeWindow: false) // nothing laid out yet to keep the size of
+        }
 
         root.onHoverChange = { [weak self] inside in self?.mouseInside = inside }
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
@@ -171,6 +181,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        // `TrafficJamDemo -record YES` starts recording right away, as the checkbox does.
+        if UserDefaults.standard.bool(forKey: "record") {
+            recordToggle.state = .on
+            recordChanged()
+        }
     }
 
     /// Puts the bar on the given edge: horizontal row for top/bottom, vertical
@@ -252,6 +267,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         keepVisible.state = .on
         glyphs.state = .on
         glyphs.target = self; glyphs.action = #selector(glyphsChanged)
+        recordToggle.target = self; recordToggle.action = #selector(recordChanged)
+        if #unavailable(macOS 12.3) { recordToggle.isEnabled = false; recordingText = "needs macOS 12.3" }
 
         status.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
         status.textColor = .white
@@ -260,11 +277,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hint.textColor = NSColor.white.withAlphaComponent(0.7)
         hint.font = .systemFont(ofSize: 11)
         keepVisible.contentTintColor = .white
-        for b in [keepVisible, glyphs, hideFSBar, allowVertical] {
+        for b in [keepVisible, glyphs, hideFSBar, allowVertical, recordToggle] {
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [.foregroundColor: NSColor.white])
         }
 
-        let column = NSStackView(views: [hint, popup, edgePopup, thicknessLabel, thicknessSlider, allowVertical, keepVisible, glyphs, hideFSBar, status])
+        let column = NSStackView(views: [hint, popup, edgePopup, thicknessLabel, thicknessSlider, allowVertical, keepVisible, glyphs, hideFSBar, recordToggle, status])
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 12
@@ -283,6 +300,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func glyphsChanged() { lights.showsHoverGlyphs = glyphs.state == .on }
     @objc func hideFSBarChanged() { lights.hidesFullScreenTitlebar = hideFSBar.state == .on }
+
+    /// Records the demo window with ScreenCaptureKit, which makes AppKit show its
+    /// recording button; recording it with ⌘⇧5 doesn't.
+    @objc func recordChanged() {
+        guard #available(macOS 12.3, *) else { return }
+        let rec = recorder as? WindowRecorder ?? {
+            let r = WindowRecorder()
+            r.onChange = { [weak self] state in
+                guard let self else { return }
+                switch state {
+                case .off: self.recordingText = "off"
+                case .starting: self.recordingText = "starting…"
+                case .recording: self.recordingText = "on"
+                case .failed(let message):
+                    self.recordingText = "failed: \(message)"
+                    self.recordToggle.state = .off
+                }
+            }
+            recorder = r
+            return r
+        }()
+        if recordToggle.state == .on { rec.start(window) } else { rec.stop() }
+    }
 
     // Show/hide the bar; never hide it while the zoom popover is up.
     func tick() {
@@ -308,6 +348,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         lights layout     : \(lights.isVertical ? "vertical" : "horizontal") (available \(lights.availableWidth.map { "\(Int($0))" } ?? "unlimited"), row \(Int(lights.horizontalSize.width)))
         full screen       : \(window.styleMask.contains(.fullScreen))
         re-adoptions      : \(lights.readoptionCount)
+        recording         : \(recordingText)
+        sharing indicator : \(lights.isSharingIndicatorShown ? "shown (window shared / recorded)" : "none")
         zoom button frame : \(buttons.last.map { NSStringFromRect($0.convert($0.bounds, to: nil)) } ?? "-")
         """
         if text != lastStatus {

@@ -123,6 +123,14 @@ public final class TrafficLightsView: NSStackView {
     }
     /// The view the zoom interaction is currently attached to, if any.
     public private(set) weak var zoomInteractionView: NSView?
+    /// True while the window is being shared or recorded (e.g. via ScreenCaptureKit).
+    /// AppKit then marks the buttons obscured (they draw nothing) and shows its
+    /// recording button, pinned here to the window's top-left corner.
+    public var isSharingIndicatorShown: Bool {
+        let sel = NSSelectorFromString("isObscured")
+        guard let cell = buttons.first?.cell, cell.responds(to: sel) else { return false }
+        return (cell.value(forKey: "obscured") as? Bool) ?? false
+    }
 
     // MARK: Private
 
@@ -133,6 +141,8 @@ public final class TrafficLightsView: NSStackView {
     private var hoverArea: NSTrackingArea?
     private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
+    private weak var pinnedSharingButton: NSWindow?
+    private var sharingButtonObserver: NSObjectProtocol?
     private static let hoverSlop: CGFloat = 4
 
     // MARK: Init
@@ -226,6 +236,7 @@ public final class TrafficLightsView: NSStackView {
         observers = []
         timer?.invalidate()
         timer = nil
+        stopPinningSharingButton()
         if hidesFullScreenTitlebar { setFullScreenTitlebar(hidden: false, in: old) }
     }
 
@@ -383,16 +394,85 @@ public final class TrafficLightsView: NSStackView {
 
     /// Zeroes the window's titlebar alpha (what iPhone Mirroring does) and the alpha
     /// of the separate titlebar window AppKit slides down with the menu bar.
+    ///
+    /// Exception: while the window is shared or recorded, AppKit shows the recording
+    /// button in a child window whose visibility follows the window's titlebar alpha,
+    /// so the titlebar alpha stays 1 then; the full-screen titlebar window is still
+    /// hidden.
     private func applyFullScreenTitlebarHiding() {
         guard let window else { return }
-        setFullScreenTitlebar(hidden: hidesFullScreenTitlebar, in: window)
+        let sharing = isSharingIndicatorShown
+        setFullScreenTitlebar(hidden: hidesFullScreenTitlebar, in: window, keepWindowTitlebar: sharing)
+        if sharing {
+            hideTitlebarSharingIndicator(in: window)
+            pinSharingButton(in: window)
+        }
     }
 
-    private func setFullScreenTitlebar(hidden: Bool, in window: NSWindow) {
+    /// AppKit also puts a separate sharing-indicator view in its titlebar. With the
+    /// titlebar visible during sharing it would show as a faint grey pill on top of
+    /// the recording button.
+    private func hideTitlebarSharingIndicator(in window: NSWindow) {
+        let sel = NSSelectorFromString("sharingIndicator")
+        guard window.responds(to: sel),
+              let indicator = window.value(forKey: "sharingIndicator") as? NSView,
+              !indicator.isHidden else { return }
+        indicator.isHidden = true
+    }
+
+    // MARK: Recording button
+
+    /// Inset of the recording button from the window's top-left corner, as in a
+    /// standard titlebar.
+    private static let sharingButtonInset: CGFloat = 6
+
+    /// While the window is shared or recorded, AppKit shows the recording button (a
+    /// purple pill with a menu) in a child window, NSLocalWindowSharingWindow, that it
+    /// keeps over the close button and lays out as a row. Wherever the buttons are
+    /// here, the pill is pinned to the window's top-left corner instead, where a
+    /// standard titlebar shows it. AppKit moves it back whenever the buttons'
+    /// geometry changes, so it is re-pinned when it moves.
+    private func pinSharingButton(in window: NSWindow) {
+        guard let pill = window.childWindows?.first(where: { $0.className.contains("LocalWindowSharingWindow") })
+        else { return }
+        if pill !== pinnedSharingButton {
+            if let o = sharingButtonObserver { NotificationCenter.default.removeObserver(o) }
+            pinnedSharingButton = pill
+            sharingButtonObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didMoveNotification, object: pill, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.window else { return }
+                    self.pinSharingButton(in: window)
+                }
+            }
+        }
+        let inset = Self.sharingButtonInset
+        let origin = NSPoint(x: window.frame.minX + inset,
+                             y: window.frame.maxY - inset - pill.frame.height)
+        if pill.frame.origin != origin { pill.setFrameOrigin(origin) }
+    }
+
+    private func stopPinningSharingButton() {
+        if let o = sharingButtonObserver { NotificationCenter.default.removeObserver(o) }
+        sharingButtonObserver = nil
+        pinnedSharingButton = nil
+    }
+
+    private func setFullScreenTitlebar(hidden: Bool, in window: NSWindow, keepWindowTitlebar: Bool = false) {
         let sel = NSSelectorFromString("setTitlebarAlphaValue:")
+        let getSel = NSSelectorFromString("titlebarAlphaValue")
         if window.responds(to: sel) {
-            typealias Fn = @convention(c) (AnyObject, Selector, Double) -> Void
-            unsafeBitCast(window.method(for: sel), to: Fn.self)(window, sel, hidden ? 0 : 1)
+            let target: Double = hidden && !keepWindowTitlebar ? 0 : 1
+            var current: Double?
+            if window.responds(to: getSel) {
+                typealias Get = @convention(c) (AnyObject, Selector) -> Double
+                current = unsafeBitCast(window.method(for: getSel), to: Get.self)(window, getSel)
+            }
+            if current != target {
+                typealias Fn = @convention(c) (AnyObject, Selector, Double) -> Void
+                unsafeBitCast(window.method(for: sel), to: Fn.self)(window, sel, target)
+            }
         }
         let alpha: CGFloat = hidden ? 0 : 1
         for w in NSApp.windows where w.className.contains("ToolbarFullScreenWindow") {
