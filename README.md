@@ -17,12 +17,12 @@ for its hover chrome (reverse-engineered from `ScreenContinuityUI.framework`, ma
 In `Package.swift`:
 
 ```swift
-.package(url: "<this repo's URL>", branch: "main"),
+.package(url: "https://github.com/bo2themax/TrafficJam.git", from: "0.1.0"),
 // …
 .target(name: "MyApp", dependencies: [.product(name: "TrafficJam", package: "TrafficJam")]),
 ```
 
-Or in Xcode: **File › Add Package Dependencies…** and enter the repository URL.
+Or in Xcode: **File › Add Package Dependencies…** and enter `https://github.com/bo2themax/TrafficJam.git`.
 Requires macOS 10.15+; the zoom popover needs a macOS with `NSStoplightZoomInteraction`.
 
 ```swift
